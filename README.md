@@ -20,6 +20,18 @@ prints a link and a short code. Open the link, check that the page shows the sam
 
 Run by an AI agent (`riffkit login --agent`, or with no terminal on stderr), `riffkit login` prints the link and the code on stderr and waits up to 90 seconds, which fits in an agent's command time limit. If the user has not approved by then, it exits with code 12 and says for about how many more minutes the link works: the agent gives the user the link, and once they have approved, runs `riffkit login --agent` again. That run waits for the same link instead of starting a new sign-in, so the link the user has stays the one that counts; two runs at once wait for the same link too. The sign-in waiting for approval is kept in `~/.riffkit/login-pending` (0600) until it is approved or has ended; when the link is no longer valid, the next `riffkit login` starts a new one and prints the new link. An agent passes `--agent` because its shell may give the command a terminal, and then the CLI would wait for a person.
 
+### With an xcmo account
+
+```sh
+riffkit login --xcmo
+```
+
+opens the browser of this computer and signs in with the user's [xcmo](https://xcmo.ai) account. Someone who is signed in there and has agreed to use Riffkit usually clicks nothing; someone who has a Riffkit account already confirms once that the two belong together. The page works for 30 minutes. An agent's run waits up to 90 seconds and then exits with code 12: run the same command again once the user has finished in the browser, and it picks that sign-in up.
+
+What it saves is narrower than `riffkit login`: it makes videos with the account's credits and downloads them, and it cannot pay, change the plan or change settings (those are refused with HTTP 403). It works for 90 days and renews itself between commands; after that, or after the user disconnects xcmo, commands exit with code 4 and `riffkit login --xcmo` signs in again. Links to the Riffkit web app in its answers (to buy credits, say) open already signed in.
+
+Over SSH, or on a computer without a screen, there is no browser to come back from, so the command signs in with a link and a code, as `riffkit login` does.
+
 ## Make a video
 
 Every video starts with a price. Quote first, tell whoever is paying what it costs, and only then run the command that spends credits.
@@ -69,7 +81,7 @@ Written into the CLI itself:
 
 | Command | What it does |
 |---|---|
-| `login [--agent]` | Sign in by approving this terminal in the browser. `--agent`: run by an AI agent, wait 90 seconds at most, then exit 12 |
+| `login [--agent] [--xcmo]` | Sign in by approving this terminal in the browser. `--agent`: run by an AI agent, wait 90 seconds at most, then exit 12. `--xcmo`: sign in with the user's xcmo account |
 | `logout` | Sign out and remove the saved session |
 | `wait <batch_id> [--timeout seconds]` | Check the batch every 30 seconds until nothing in it is queued or running (gives up after 540 seconds by default). Exits 0 only when every task made its video |
 | `download <asset_id> [-o path]` | Save a finished video over https. Never replaces an existing file; a download cut off midway leaves only a `.part` file |
@@ -87,25 +99,27 @@ stdout is always JSON: the answer Riffkit gave, indented at a terminal and on on
 | 1 | Refused by Riffkit (any 4xx but 401) | Read the reason on stderr and in `detail` |
 | 2 | Usage error, nothing sent | Fix the command line (`riffkit help <command>`) |
 | 3 | A spend was not confirmed, nothing sent | Quote, get the user's go-ahead, run again with `--yes` |
-| 4 | Not signed in (401) | `riffkit login` |
+| 4 | Not signed in (401), or the sign-in with xcmo has ended | `riffkit login`, or `riffkit login --xcmo` (stderr says which) |
 | 5 | No answer to a read (network, 5xx) | Safe to run again |
 | 6 | No answer to a write or a spend: it may have been accepted | Check `riffkit list_tasks` or `riffkit get_batch <batch_id>` before running it again |
 | 10 | `wait` reached its timeout: the batch is still running | Run `riffkit wait <batch_id>` again |
 | 11 | `wait`: the batch finished, but a task made no video (it failed, was stopped, or its analysis submitted no video: `result.auto_generate_error`) | Read each task's `error` and `result` in the JSON |
-| 12 | `login --agent` (or `login` with no terminal): the user has not approved the link yet | Give the user the link from stderr; after they approve, run `riffkit login --agent` again |
+| 12 | `login --agent` (or `login` with no terminal): the user has not approved the link yet, or has not finished in the browser | Give the user the link from stderr; after they approve or finish, run the same command again |
 
-Nothing is ever retried by the CLI on its own.
+The CLI never runs a command a second time on its own, with one exception: a command refused because its xcmo key had just run out is sent once more with the renewed key. Riffkit had done nothing with the first one.
 
 ## Where the session is kept
 
 `~/.riffkit/session` holds the session (directory 0700, file 0600 on macOS and Linux). It is the same file the Riffkit agent skill uses, so signing in once covers both. It is a full sign-in to your account: keep it private. The CLI never prints it, sends it only to Riffkit, and sends it as the `vee_session` cookie only. A video link from `download` is fetched without it.
+
+`riffkit login --xcmo` keeps its key in `~/.riffkit/xcmo.json` instead (0600), and leaves `~/.riffkit/session` as it is. While it is there, commands use it and not the session. It is sent as `Authorization: Bearer`, to Riffkit only. The key is renewed about once an hour, which writes that file: where a sandbox lets commands write in the project folder only, they work until the hour is over and then stop with a message, with nothing sent. `riffkit logout` ends both and removes both files, and a sign-in page still open in the browser then signs nobody in.
 
 ## Environment
 
 | Variable | Use |
 |---|---|
 | `RIFFKIT_TOKEN` | A riffkit.ai session to use instead of `~/.riffkit/session` (for CI and containers). It goes to riffkit.ai only: with `RIFFKIT_BASE_URL` set to another server, that server's own session file is used |
-| `RIFFKIT_BASE_URL` | Another Riffkit server, such as a local one (`http://localhost:8000`). Plain http is accepted only for localhost. Each server gets its own session file, `~/.riffkit/session-<host>-<port>`, and its own `~/.riffkit/login-pending-<host>-<port>` |
+| `RIFFKIT_BASE_URL` | Another Riffkit server, such as a local one (`http://localhost:8000`). Plain http is accepted only for localhost. Each server gets its own files: `~/.riffkit/session-<host>-<port>`, `login-pending-<host>-<port>`, `xcmo-<host>-<port>.json` |
 | `RIFFKIT_NO_UPDATE_CHECK` | Set to `1` to skip the daily check for a newer CLI (it is also skipped in CI) |
 
 ## Updates

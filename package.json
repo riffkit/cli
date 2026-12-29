@@ -1,6 +1,6 @@
 {
   "name": "@riffkit/cli",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "description": "Riffkit from the terminal: change the outfit, place, product or person in your video, or riff a winning short video, from a script or an AI agent.",
   "type": "module",
   "bin": {

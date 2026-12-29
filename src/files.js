@@ -19,7 +19,7 @@ export function writePrivate(file, text, { exclusive = false } = {}) {
   try {
     fs.writeFileSync(tmp, text, { mode: 0o600, flag: 'wx' })
     if (!exclusive) {
-      fs.renameSync(tmp, file)
+      moveInto(tmp, file)
       return true
     }
     // A hard link puts the whole file in place, or fails when one is there already.
@@ -27,7 +27,7 @@ export function writePrivate(file, text, { exclusive = false } = {}) {
       fs.linkSync(tmp, file)
     } catch (err) {
       if (err.code === 'EEXIST') return false
-      fs.renameSync(tmp, file)   // a file system without hard links: written, though not exclusively
+      moveInto(tmp, file)   // a file system without hard links: written, though not exclusively
     }
     return true
   } finally {
@@ -35,10 +35,38 @@ export function writePrivate(file, text, { exclusive = false } = {}) {
   }
 }
 
+// Windows refuses to replace a file that another program (a virus scanner, say)
+// has open at that moment.
+function moveInto(tmp, file) {
+  for (let again = 5; ; again--) {
+    try {
+      return fs.renameSync(tmp, file)
+    } catch (err) {
+      if (!again || !['EPERM', 'EACCES', 'EBUSY'].includes(err.code)) throw err
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50)   // waits 50 ms
+    }
+  }
+}
+
+/** Whether writePrivate can put a file beside `file` now: tried out, with nothing left behind. */
+export function canWriteBeside(file) {
+  const trial = `${file}.${process.pid}.${randomBytes(4).toString('hex')}.trial`
+  try {
+    writePrivate(trial, '')
+    fs.rmSync(trial, { force: true })
+    return true
+  } catch {
+    return false
+  }
+}
+
 // What a session token looks like (the server mints URL-safe base64). Checked
 // before the token goes into a header: an invalid header value makes fetch
 // throw an error that quotes the value.
-const TOKEN = /^[A-Za-z0-9._~+/=-]{1,4096}$/
+export const TOKEN = /^[A-Za-z0-9._~+/=-]{1,4096}$/
+
+/** True for the key that riffkit login --xcmo gets (src/key.js), false for a full session. */
+export const isKey = (token) => typeof token === 'string' && token.startsWith('rkc_')
 
 /**
  * True when this run's session is RIFFKIT_TOKEN. The variable holds a

@@ -1,6 +1,7 @@
 import { setTimeout as sleep } from 'node:timers/promises'
 import { parseArgs, single } from '../args.js'
 import { CliError, EXIT, usage } from '../errors.js'
+import { isKey } from '../files.js'
 import { printJson, report } from '../request.js'
 
 // The pace the server asks of every progress check.
@@ -21,7 +22,7 @@ export default {
     if (!(timeout > 0)) throw usage('--timeout needs a number of seconds above 0.')
     const [batchId] = positionals
     const getBatch = await ctx.capability('get_batch')
-    const token = ctx.token()
+    let token = await ctx.token()
     const deadline = Date.now() + timeout * 1000
 
     for (;;) {
@@ -48,6 +49,7 @@ export default {
         throw new CliError(EXIT.WAIT_TIMEOUT, `Still in progress after ${timeout} seconds. Run riffkit wait ${batchId} again to keep waiting.`)
       }
       await sleep(Math.min(POLL_SECONDS * 1000, left))
+      if (isKey(token)) token = (await ctx.token()) ?? token   // a key is renewed every hour, a session is not
     }
   },
 }

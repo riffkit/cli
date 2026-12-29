@@ -19,7 +19,7 @@ export default {
     if (positionals.length !== 1) throw usage(`Usage: riffkit ${this.usage}`)
     const [assetId] = positionals
     const getLink = await ctx.capability('get_video_link')
-    const answer = await ctx.call(getLink, { asset_id: assetId }, ctx.token())
+    const answer = await ctx.call(getLink, { asset_id: assetId }, await ctx.token())
     if (answer.status !== 200) return report(ctx.io, getLink, answer)
     let link
     try {

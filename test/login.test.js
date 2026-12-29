@@ -280,7 +280,7 @@ for (const [label, answer, code, said] of [
 }
 
 test('on Windows the browser opens through rundll32 named by its full path, never a bare name', async () => {
-  const { browserCommand } = await import('../src/own/login.js')
+  const { browserCommand } = await import('../src/own/browser.js')
   const url = 'https://riffkit.ai/skill/device?code=ABCD-EFGH&skill=cli'
   assert.deepEqual(browserCommand(url, 'win32', { SystemRoot: 'D:\\WINDOWS' }),
     ['D:\\WINDOWS\\System32\\rundll32.exe', ['url.dll,FileProtocolHandler', url]])

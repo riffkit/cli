@@ -42,6 +42,9 @@ export function siteFrom(env) {
     sessionFile: path.join(dir, isDefault ? 'session' : `session-${key}`),
     // A sign-in started and not approved yet: the next riffkit login waits for that same link.
     pendingFile: path.join(dir, isDefault ? 'login-pending' : `login-pending-${key}`),
+    // The key riffkit login --xcmo gets, and that sign-in while it waits for the browser.
+    xcmoFile: path.join(dir, isDefault ? 'xcmo.json' : `xcmo-${key}.json`),
+    xcmoPendingFile: path.join(dir, isDefault ? 'xcmo-pending' : `xcmo-pending-${key}`),
     manifestFile: path.join(dir, `cli-manifest-${key}.json`),
   }
 }

@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { repeatable } from './args.js'
 import { CliError, EXIT, usage } from './errors.js'
+import { isKey } from './files.js'
 import { routeOf } from './manifest.js'
 import { USER_AGENT } from './site.js'
 
@@ -12,6 +13,9 @@ const API_PREFIX = '/api/'
 // Refusals come back in English, as they do to curl: the agent skill's error
 // table quotes the English words.
 const LANGUAGE = 'en'
+
+// The longest a request of a sign-in may take: a stalled connection would hold it for minutes.
+export const REQUEST_MS = 15_000
 
 // Content types for the files a route takes (videos, audio, images). Anything
 // else goes as application/octet-stream and the route decides.
@@ -75,7 +79,7 @@ export async function buildRequest(site, command, args, token) {
     'User-Agent': USER_AGENT,
     Accept: 'application/json',
     'Accept-Language': LANGUAGE,
-    ...(token ? { Cookie: `vee_session=${token}` } : {}),
+    ...(token ? (isKey(token) ? { Authorization: `Bearer ${token}` } : { Cookie: `vee_session=${token}` }) : {}),
   }
   let body
   if (takesJson) {
@@ -129,11 +133,38 @@ export async function call(site, command, args, token) {
   return send(await buildRequest(site, command, args, token))
 }
 
+/**
+ * Send fields to one of the sign-in addresses the list of commands names
+ * (xcmo_signin). They take a form, except the one that takes JSON.
+ */
+export async function post(site, address, fields, { json = false } = {}) {
+  const url = new URL(address, site.base)
+  if (url.origin !== site.base || !url.pathname.startsWith(API_PREFIX)) {
+    throw usage('The list of commands sends the sign-in outside the Riffkit API. Refused.')
+  }
+  return send({
+    url,
+    init: {
+      method: 'POST',
+      headers: {
+        'User-Agent': USER_AGENT,
+        Accept: 'application/json',
+        'Accept-Language': LANGUAGE,
+        'Content-Type': json ? 'application/json' : 'application/x-www-form-urlencoded',
+      },
+      body: json ? JSON.stringify(fields) : new URLSearchParams(fields).toString(),
+      redirect: 'manual',
+      signal: AbortSignal.timeout(REQUEST_MS),
+    },
+  })
+}
+
 /** One readable line for a refusal: the server's own words when it gave some. */
 export function reasonOf(answer) {
   const detail = answer.body?.detail
   let reason
-  if (typeof detail === 'string') reason = detail
+  if (detail === 'connector_scope') reason = 'the sign-in with xcmo cannot do this. The user does it in the Riffkit web app.'
+  else if (typeof detail === 'string') reason = detail
   else if (typeof detail?.message === 'string') reason = detail.message
   else if (Array.isArray(detail)) {
     // FastAPI's validation errors: name the arguments, loc = ["body" | "query" | "path", name, ...].
@@ -141,6 +172,7 @@ export function reasonOf(answer) {
     reason = fields.length ? `invalid argument(s): ${fields.join(', ')}` : 'invalid arguments'
   } else if (codeOf(detail)) reason = codeOf(detail)
   else if (typeof answer.body?.message === 'string') reason = answer.body.message
+  else if (typeof answer.body?.error_description === 'string') reason = answer.body.error_description
   else reason = `HTTP ${answer.status}`
   return reason.replace(/\s+/g, ' ').trim().slice(0, 300)
 }
@@ -185,7 +217,7 @@ export function report(io, command, answer) {
   else shown = { status, text }
   printJson(io.stdout, shown)
   if (status === 401) {
-    throw new CliError(EXIT.SIGNED_OUT, 'Not signed in, or the session has ended: run riffkit login.')
+    throw answer.signedOut ?? new CliError(EXIT.SIGNED_OUT, 'Not signed in, or the session has ended: run riffkit login.')
   }
   if (status >= 400 && status < 500) {
     throw new CliError(EXIT.REFUSED, `${command.name} was refused (HTTP ${status}): ${reasonOf(answer)}`)

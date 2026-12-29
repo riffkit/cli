@@ -2,7 +2,7 @@
   "commands": [
     {
       "consumed_by": null,
-      "description": "Read the credit balance: available (what a new video can use), held by videos still rendering, today's spend and the daily limit. Every number is in internal units; divide by 100 for the credits the user sees. Call it when the user asks what is left, or before offering a retry.",
+      "description": "Read the credit balance: available (what a new video can use), held by videos still rendering, today's spend and the daily limit (daily_limit_shown null: none). Say amounts from the *_shown fields, as credits (Riffkit's own unit, not money): credits_shown 1000 is \"1,000 credits\". Call it when the user asks what is left, or before offering a retry.",
       "effect": "read",
       "name": "get_credits",
       "params": [],
@@ -11,7 +11,7 @@
     },
     {
       "consumed_by": null,
-      "description": "Read what this account can use before proposing a video: the video engines with their resolutions and which of them are locked for this account (offer only unlocked ones), the default engine and resolution per mode (default_video_pairs), the engine that swaps best (swap_recommended_video_backend), the longest source video accepted in seconds (max_render_duration), how many products the account may own, and how many seconds of video the balance covers on the default engine (credit_cover). Takes no arguments.",
+      "description": "Read what this account can use before proposing a video: the video engines with their resolutions and which of them are locked for this account (offer only unlocked ones), the default engine and resolution per mode (default_video_pairs), the engine that swaps best (swap_recommended_video_backend), the longest source video accepted in seconds (max_render_duration), how many products the account may own, how many seconds of video the balance covers on the default engine (credit_cover), and whether its videos are made a section at a time whatever is sent (staged_delivery.forced sections: the account is held to the first section, the only one it can make). Takes no arguments.",
       "effect": "read",
       "name": "get_options",
       "params": [],
@@ -20,7 +20,7 @@
     },
     {
       "consumed_by": null,
-      "description": "List the digital characters (the on-screen person of a video) this account can use. Each has an id, a persona text and has_any_active_avatar; only a character where that is true can render. In a swap the character's photo replaces the source's person, which works from one clear, front-facing photo of one person; a collage or a full-body sheet usually leaves the original face. This tool cannot show the photo. Characters and their photos are managed in the Riffkit web app, not here.",
+      "description": "List the digital characters (the on-screen person of a video) this account can use. Each has an id, a persona text and has_any_active_avatar; only a character where that is true can render. In a swap the character's photo replaces the source's person. That works from one clear, front-facing photo of one person, and from one image with that person's chest-up close-up on the left and the same person head to toe on the right, in the same outfit; a sheet of many small poses usually leaves the original face. One with example true is a Riffkit platform character that every account can use, not the user's own: offer it as a ready-made choice, never as theirs; its photo cannot be changed. This tool cannot show the photo. Characters and their photos are managed in the Riffkit web app, not here.",
       "effect": "read",
       "name": "list_characters",
       "params": [],
@@ -29,12 +29,52 @@
     },
     {
       "consumed_by": null,
-      "description": "List the account's products with their images. A product's id places it in a video; an image's name, written into content_anchor, puts that image on screen, and then only the named images are used. In a swap only a product that has images changes anything.",
+      "description": "List the account's products with their images. A product's id places it in a video. appearance is how it shows on camera: object (held or shown), worn (wear_part says where), place (the scene itself), screen (an app or a site, on a screen) or null (the video decides). Each image has an id, a name and a description, and this tool cannot show the pictures: choose by those. A video with the product on camera uses its images: the ones sent as product_image_ids, or, left out, as many as fit, in their order. An image's media.id can also be sent as a reference image (reference_ids). In a swap only a product that has images changes anything.",
       "effect": "read",
       "name": "list_products",
       "params": [],
       "route": "GET /api/products",
       "title": "List products"
+    },
+    {
+      "consumed_by": null,
+      "description": "List the account's reference images: pictures of an outfit, a location, a prop or anything else a video should show, kept in its Riffkit library. Each has an id, a name, a description and reference_type (worn, with wear_part; place; object; other; null: not set). Send the ids as reference_ids to remake_video or create_video; to say where or how one is used, name it in content_anchor with an @-mention (mentions). seedance_review refused: a Seedance engine cannot use that image; another engine can. This tool cannot show the pictures: choose by name and description. A new one comes from the user's own device through create_image_upload_link.",
+      "effect": "read",
+      "name": "list_references",
+      "params": [
+        {
+          "default": "all",
+          "description": "all, worn, place, object, other, or untyped.",
+          "enum": null,
+          "in": "query",
+          "items": null,
+          "name": "type",
+          "required": false,
+          "type": "string"
+        },
+        {
+          "default": 1,
+          "description": "1-based page number.",
+          "enum": null,
+          "in": "query",
+          "items": null,
+          "name": "page",
+          "required": false,
+          "type": "integer"
+        },
+        {
+          "default": 60,
+          "description": "Rows per page (at most 200).",
+          "enum": null,
+          "in": "query",
+          "items": null,
+          "name": "limit",
+          "required": false,
+          "type": "integer"
+        }
+      ],
+      "route": "GET /api/references",
+      "title": "List reference images"
     },
     {
       "consumed_by": null,
@@ -138,7 +178,96 @@
     },
     {
       "consumed_by": null,
-      "description": "Price a remake before remake_video, from exactly one source: a template (formula_id) or a TikTok link (tiktok_url). Send the submit's arguments: mode (the user's choice; its default is only what a call without it runs as), video_backend, resolution, n_characters and (adapt) n_ratios. Credits numbers in the answer are internal units: divide by 100. credits is the whole batch; billed_seconds is the length one video is charged for. Say \"about\" when exact is false, with more than one ratio, or for a swap source longer than one render (15 seconds; 30 on Seedance 2.5). source_seconds null: the length is unknown and credits is only a minimum; probe busy: ask again shortly. over_cap true: a swap of this source will be refused. locked true: the submit will refuse this engine and resolution. daily_limit_reached true: today's limit is used up. alternatives lists the other engines and resolutions this account may use, cheapest first; when fits is false, fitting_templates lists up to three that fit. Nothing is charged.",
+      "description": "Make a link to a Riffkit page where the user adds one video from their device, as the source of a remake: a video of their own, or one from a site whose links Riffkit does not take. A file attached to this chat is not sent to Riffkit: never ask the user to attach, paste or send one here. Always give the user url exactly as returned: open it, add the video, then say when it is added. Where the host shows apps, an upload box under this call takes the video and says it is added (as the user, in their language) or leaves that in the chat box to send. The page asks for no sign-in, so anyone who holds the link can add one video to this account for up to 90 minutes. A video over max_render_duration (get_options) is turned away. Keep upload_id: once the video is added, call get_upload; when it reads ready, upload_id is the source for quote_remake, then remake_video. Each call makes a new link; at 10 unused links (video and image) the oldest one still waiting stops working (429 if none is). Nothing is charged.",
+      "effect": "write",
+      "name": "create_upload_link",
+      "params": [],
+      "route": "POST /api/riffs/uploads",
+      "title": "Get a link to upload a video"
+    },
+    {
+      "consumed_by": null,
+      "description": "Check a video the user added through an upload link (create_upload_link). Call it when the user says the video is added, never back to back. status waiting: nothing has arrived yet (an upload still in progress reads waiting too), so ask the user to finish on the page; refused_as then says why the page turned the last file away: too_long (over max_render_duration in get_options), too_large, bad_type or not_a_video, and the same link takes another file. status ready: the video is in and seconds is its length; send this upload_id as the source to quote_remake, then remake_video, before expires_at. status used: it was already submitted as batch_id; for another video from the same source, send its formula_id as the source once get_template reads that template as analyzed (the first submit's analysis). status expired, or a 404: the link or the video is gone, so make a new link with create_upload_link. This tool cannot show the video. Nothing is charged.",
+      "effect": "read",
+      "name": "get_upload",
+      "params": [
+        {
+          "default": null,
+          "description": "The upload_id of an upload link, as returned when the link was made.",
+          "enum": null,
+          "in": "path",
+          "items": null,
+          "name": "upload_id",
+          "required": true,
+          "type": "string"
+        }
+      ],
+      "route": "GET /api/riffs/uploads/{upload_id}",
+      "title": "Check an uploaded video"
+    },
+    {
+      "consumed_by": null,
+      "description": "Make a link to a Riffkit page where the user adds one image from their device: a product's picture (send product_id: it joins that product's images) or a reference image for the account's library (no product_id; reference_type, if known: worn, place, object or other). A file attached to this chat does not reach Riffkit, and Riffkit takes no link to an image: never ask the user for either. Always give the user url exactly as returned: open it, add the image, then say when it is added. Where the host shows apps, an upload box under this call takes it too and says it is added (as the user, in their language) or leaves that in the chat box to send. The page asks for no sign-in, so anyone who holds the link can add one image to this account for up to 90 minutes. Keep upload_id: once it is added, get_image_upload gives its id. One image per link; at 10 unused links (video and image) the oldest one still waiting stops working (429 if none is). A name the user gave becomes its name. Nothing is charged.",
+      "effect": "write",
+      "name": "create_image_upload_link",
+      "params": [
+        {
+          "default": null,
+          "description": "Id of the product the image is for: it becomes one of that product's images. Left out, the image goes to the account's reference library.",
+          "enum": null,
+          "in": "json",
+          "items": null,
+          "name": "product_id",
+          "required": false,
+          "type": "string"
+        },
+        {
+          "default": null,
+          "description": "What a library image shows, when the user says so: worn, place, object or other. Left out, Riffkit decides it from the image; ignored when product_id is sent.",
+          "enum": null,
+          "in": "json",
+          "items": null,
+          "name": "reference_type",
+          "required": false,
+          "type": "string"
+        },
+        {
+          "default": null,
+          "description": "A name for the image, in the user's own words (optional), kept as given. Left out, Riffkit names the image from the picture when it can.",
+          "enum": null,
+          "in": "json",
+          "items": null,
+          "name": "name",
+          "required": false,
+          "type": "string"
+        }
+      ],
+      "route": "POST /api/image-uploads",
+      "title": "Get a link to upload an image"
+    },
+    {
+      "consumed_by": null,
+      "description": "Check an image added through the link create_image_upload_link made. Call it when the user says the image is added, not in a loop. status waiting: nothing has arrived, ask the user to finish on the page (seconds_valid 0: make a new link); refused_as is why the page refused the last file: too_large, bad_type, too_small, bad_shape (too long and thin), too_many_pixels, not_an_image, full (the product or library holds all the images this account may keep) or name_taken (another image of the product has that name: make a link with another); otherwise the same link takes another file. status added: the image is in: image_id for a product (an id for product_image_ids), reference_id for the library (an id for reference_ids). Its description (and name, unless given) is written from the picture shortly after, when Riffkit can: read it in list_products or list_references. status expired: make a new link. A 404: its record is gone: look in those lists before making another. It cannot show the image. Nothing is charged.",
+      "effect": "read",
+      "name": "get_image_upload",
+      "params": [
+        {
+          "default": null,
+          "description": "The upload_id of an upload link, as returned when the link was made.",
+          "enum": null,
+          "in": "path",
+          "items": null,
+          "name": "upload_id",
+          "required": true,
+          "type": "string"
+        }
+      ],
+      "route": "GET /api/image-uploads/{upload_id}",
+      "title": "Check an uploaded image"
+    },
+    {
+      "consumed_by": null,
+      "description": "Price a remake before remake_video, from a template (formula_id), TikTok link (tiktok_url) or added video (upload_id). Send the submit's arguments: mode (the user's choice; its default is only what a call without it runs as), video_backend, resolution, n_characters, (adapt) n_ratios and delivery. Say amounts from the *_shown fields, as credits (Riffkit's own unit, not money): credits_shown 1000 is \"1,000 credits\". credits: the whole batch, or with delivery sections the first section's (sections_estimate.whole_credits: the whole video's). Say \"about\" if exact is false, for several ratios, for a swap over one render (15 s; 30 on Seedance 2.5), or for a Swap on MiniMax H3 made in one go (long change lists can add calls). source_seconds null: credits is a minimum; probe busy or sections_pending true: ask again. over_cap true: no swap of it. locked true: the submit refuses it. daily_limit_reached true: no more today. alternatives: usable pairs, cheapest first; fits false: fitting_templates has up to 3 that fit.",
       "effect": "read",
       "name": "quote_remake",
       "params": [
@@ -183,6 +312,16 @@
           "type": "number"
         },
         {
+          "default": "",
+          "description": "Source option (give exactly one source): a video added from the user's own device through an upload link, given as that link's upload_id once the video has arrived. It makes one submit: for another video from the same source, send the formula_id that submit returned, once that template reads analyzed (its analysis is that submit's first task).",
+          "enum": null,
+          "in": "query",
+          "items": null,
+          "name": "upload_id",
+          "required": false,
+          "type": "string"
+        },
+        {
           "default": null,
           "description": "Video engine: an `id` from the `video_backends` list of the account options. Left out, this account's default engine for this kind of video is used (`default_video_pairs` in the account options: adapt, swap or creation).",
           "enum": null,
@@ -221,6 +360,16 @@
           "name": "n_ratios",
           "required": false,
           "type": "integer"
+        },
+        {
+          "default": null,
+          "description": "How the video is made: whole (the default when left out) makes it in one go; sections makes one section at a time, the first now, and the rest can be made later on the same script. An account held to the first section (staged_delivery.forced is sections in the account options) always gets sections, sent or not, and only the first section can be made, never the rest. A video shorter than 8 seconds is one section, so it is always made whole.",
+          "enum": null,
+          "in": "query",
+          "items": null,
+          "name": "delivery",
+          "required": false,
+          "type": "string"
         }
       ],
       "route": "GET /api/riffs/quote",
@@ -228,7 +377,7 @@
     },
     {
       "consumed_by": null,
-      "description": "Price a Create before create_video, with the arguments the submit will get: duration_mode (and duration_seconds when it is fixed), video_backend, resolution and n_characters (one video per character). Credits numbers in the answer are internal units: divide by 100. credits is the whole batch; seconds is the length of one video. exact true (fixed): that is what the videos are charged. exact false (smart): say \"about\" or \"up to\", because the length follows the content; seconds is then the longest the balance allows (at most 45) and credits the most the batch can be charged. seconds null: the balance is below the shortest video (min_credits). fits false: the submit will be refused for the balance, so offer a shorter fixed length or another engine and resolution that get_options lists. locked true: the submit will refuse this engine and resolution for this account, so offer a pair that is not locked. daily_limit_reached true: today's limit is used up. Nothing is charged.",
+      "description": "Price a Create before create_video, with the submit's arguments: duration_mode (with duration_seconds when fixed), video_backend, resolution, n_characters (one video per character) and delivery. Say amounts from the *_shown fields, as credits (Riffkit's own unit, not money): credits_shown 1000 is \"1,000 credits\". credits is the whole batch, or with delivery sections the first section's, and sections_estimate.whole_credits the whole video's, which an account held to the first section can't make; seconds is per video. exact true (fixed): that is the charge for its seconds. exact false: say \"about\" or \"up to\"; with smart the length follows the content: seconds is the longest the balance allows (at most 45), credits the most the batch can cost. seconds null: the balance is below the shortest video (min_credits). fits false: the balance is short: offer a shorter fixed length or another pair from get_options. locked true: the submit refuses this pair: offer one that is not. daily_limit_reached true: no more today.",
       "effect": "read",
       "name": "quote_create",
       "params": [
@@ -284,6 +433,16 @@
           "name": "n_characters",
           "required": false,
           "type": "integer"
+        },
+        {
+          "default": null,
+          "description": "How the video is made: whole (the default when left out) makes it in one go; sections makes one section at a time, the first now, and the rest can be made later on the same script. An account held to the first section (staged_delivery.forced is sections in the account options) always gets sections, sent or not, and only the first section can be made, never the rest. A video shorter than 8 seconds is one section, so it is always made whole.",
+          "enum": null,
+          "in": "query",
+          "items": null,
+          "name": "delivery",
+          "required": false,
+          "type": "string"
         }
       ],
       "route": "GET /api/creation/quote",
@@ -291,7 +450,7 @@
     },
     {
       "consumed_by": null,
-      "description": "For one finished video, list the aspect ratios its family already has (delivered or in progress) and the credits one more ratio costs (internal units, divide by 100). reframeable false means no ratio can be added to this video (a landscape video, or one whose original is gone). Call it before offering ratios and before add_ratios.",
+      "description": "For one finished video, list the aspect ratios its family already has (delivered or in progress) and the credits one more ratio costs. Say amounts from the *_shown fields, as credits (Riffkit's own unit, not money): credits_shown 1000 is \"1,000 credits\". reframeable false means no ratio can be added to this video (a landscape video, or one whose original is gone). Call it before offering ratios and before add_ratios.",
       "effect": "read",
       "name": "quote_ratios",
       "params": [
@@ -411,7 +570,7 @@
     },
     {
       "consumed_by": null,
-      "description": "List finished videos (asset_role final_reel) and uploaded reference files, each video with its suggested caption and hashtags (the post text to publish with it). Filter by asset_id to read the video a finished task made. The answer carries no link to the file: get_video_link gives one for a video's id.",
+      "description": "List finished videos (send asset_role final_reel: without it, files uploaded in the web app are listed too; reference images are in list_references), each with its suggested caption and hashtags (the post text to publish with it). Filter by asset_id to read the video a finished task made. The answer carries no link to the file: get_video_link gives one for a video's id.",
       "effect": "read",
       "name": "list_videos",
       "params": [
@@ -531,7 +690,7 @@
     },
     {
       "consumed_by": null,
-      "description": "Get a link that opens a finished video in a browser without signing in. Call it when a video is finished, and whenever the user asks for the video. asset_id is the video's id: a finished task's result.asset_id, or an id from list_videos. Returns url, seconds_valid (6 hours from the call) and the UTC time until which the link works. Give the user url exactly as it is, and say that anyone who holds the link can open the video while it works. It opens the video's current version: after burn_subtitles, or once the link has stopped working, call it again for a fresh one. A 404 means this account has no finished video with that id. Nothing is charged and nothing about the video changes.",
+      "description": "Get a link that opens a finished video in a browser without signing in. Call it when a video is finished, and whenever the user asks for the video. asset_id is the video's id: a finished task's result.asset_id, or an id from list_videos. Returns url, seconds_valid (6 hours from the call), the UTC time until which the link works, and watermarked: true when this video's file carries Riffkit's small watermark. Give the user url exactly as it is, and say that anyone who holds the link can open the video while it works; it cannot be withdrawn before then. It opens the video's current version: after burn_subtitles, or once the link has stopped working, call it again for a fresh one. A 404 means this account has no finished video with that id. Nothing is charged and nothing about the video changes.",
       "effect": "read",
       "name": "get_video_link",
       "params": [
@@ -571,7 +730,7 @@
     },
     {
       "consumed_by": null,
-      "description": "Remake an existing video as an adapt or a swap; the mode argument says what each keeps. Always send mode; when the request does not say which, ask before quoting: never assume adapt (its default is only what a call without it runs as). The source is one template (formula_id) or one TikTok link (tiktok_url). A swap must change at least one thing: a character, a product that has images, or a written content_anchor. It spends credits per second rendered, one video per character and per extra ratio: get quote_remake's price for the same arguments and the user's go-ahead first. Each call is a new order: calling it again spends again. If no answer arrives, check get_batch or list_tasks before sending it again. The answer's mode is not adapt or swap: generate = videos queued (task_ids); analyze_then_generate = the link is analyzed first, then its videos join the batch. Follow batch_id with get_batch. 402: nothing was submitted. 429 with code server_busy: nothing was created, wait 30 seconds, then submit once more.",
+      "description": "Remake an existing video as an adapt or a swap. Always send mode; when the request does not say which, ask before quoting: never assume adapt (its default is only what a call without it runs as). One source: a template (formula_id), a TikTok link (tiktok_url) or a video the user added (upload_id). A swap must change at least one thing: a character, a product with images, a reference image or a written content_anchor. It spends credits per second rendered, one video per character and per extra ratio: get quote_remake's price for the same arguments and the user's go-ahead first. delivery: sections only when the user asks; continue_video makes the rest, never on an account held to the first section. Each call is a new order: calling it again spends again. If no answer arrives, check get_batch or list_tasks before sending it again. Its mode: generate = videos queued (task_ids); analyze_then_generate = analysis first. 402: nothing was submitted. 429 server_busy: nothing was created; wait 30 seconds, submit once.",
       "effect": "spend",
       "name": "remake_video",
       "params": [
@@ -607,6 +766,16 @@
         },
         {
           "default": "",
+          "description": "Source option (give exactly one source): a video added from the user's own device through an upload link, given as that link's upload_id once the video has arrived. It makes one submit: for another video from the same source, send the formula_id that submit returned, once that template reads analyzed (its analysis is that submit's first task).",
+          "enum": null,
+          "in": "form",
+          "items": null,
+          "name": "upload_id",
+          "required": false,
+          "type": "string"
+        },
+        {
+          "default": "",
           "description": "Character ids (the `id` values of the character list) in one string: comma-separated (caden,chloe) or a JSON array ([\"caden\",\"chloe\"]). One video is made per character, and only a character whose has_any_active_avatar is true is accepted. Empty makes one video with no character (adapt: the engine invents the person; swap: the source's person stays). In swap mode a character alone counts as the change only when the source shows a person.",
           "enum": null,
           "in": "form",
@@ -627,7 +796,7 @@
         },
         {
           "default": "",
-          "description": "Up to 5000 characters. In adapt mode, the optional creative direction for the new video: the story, lines, captions and pacing to aim for. In swap mode, what to change: required unless a character or a product with an image is given. Writing a product image's name here puts that image on screen.",
+          "description": "Up to 5000 characters. In adapt mode, the optional creative direction for the new video: the story, lines, captions and pacing to aim for. In swap mode, what to change: required unless a character, a product with an image or a reference image is given. A picture or a person is pointed at with an @-mention, listed in mentions.",
           "enum": null,
           "in": "form",
           "items": null,
@@ -647,7 +816,7 @@
         },
         {
           "default": "en",
-          "description": "Language of the video's spoken lines, captions and suggested post text, as one of these codes: en, es, pt, id, de, fr, it, ja, zh-CN (default en). Ignored in swap mode, which keeps the source's language.",
+          "description": "Language of the video's spoken lines, captions and suggested post text, as one of these codes: en, es, pt, id, de, fr, it, ja, ko, zh-CN (default en). Ignored in swap mode, which keeps the source's language.",
           "enum": null,
           "in": "form",
           "items": null,
@@ -667,7 +836,7 @@
         },
         {
           "default": "",
-          "description": "Music of an adapt video made from an analyzed template, by the template's `bgm_status`. source keeps the template's original music: it needs bgm_status active or policy_violation. source_ref lets the original music guide a newly generated soundtrack: it needs bgm_status active. sd2 generates new music. Empty picks automatically: the original music when the template has music that is not switched off, generated music otherwise. On a template whose bgm_status is none, source and source_ref are accepted and the video gets generated music; on disabled both are refused, and so is source_ref on policy_violation. Ignored for a new source and in swap mode.",
+          "description": "Music of an adapt video made from an analyzed template, by the template's `bgm_status`. source lays the template's original music under the video: it needs bgm_status active or policy_violation. source_ref sends that music to the video model as reference audio and the model re-creates it, so its melody and lyrics may carry over: it needs bgm_status active. sd2 sends no music and asks for none, so whether the video has music is up to the model. Empty picks automatically: source when the template has music that is not switched off, sd2 otherwise. On a template whose bgm_status is none, source and source_ref are accepted and the video is made as with sd2; on disabled both are refused, and so is source_ref on policy_violation. Ignored for a new source and in swap mode.",
           "enum": null,
           "in": "form",
           "items": null,
@@ -714,6 +883,46 @@
           "name": "mode",
           "required": false,
           "type": "string"
+        },
+        {
+          "default": null,
+          "description": "How the video is made: whole (the default when left out) makes it in one go; sections makes one section at a time, the first now, and the rest can be made later on the same script. An account held to the first section (staged_delivery.forced is sections in the account options) always gets sections, sent or not, and only the first section can be made, never the rest. A video shorter than 8 seconds is one section, so it is always made whole.",
+          "enum": null,
+          "in": "form",
+          "items": null,
+          "name": "delivery",
+          "required": false,
+          "type": "string"
+        },
+        {
+          "default": null,
+          "description": "Reference images the video should show (an outfit, a place, a prop): ids from the account's reference list, or the media id of one of its product images, in the order to use them, as a JSON array in one string. With the product images in use they must fit what one render of the engine takes (reference_per_call in the account options, less one, and less one more with a character): over it the call is refused and says how many to remove. Left out, the video uses no reference image.",
+          "enum": null,
+          "in": "form",
+          "items": null,
+          "name": "reference_ids",
+          "required": false,
+          "type": "string"
+        },
+        {
+          "default": null,
+          "description": "Which of the selected product's images the video may use: their ids, as a JSON array in one string. Only with a product on camera (a swap's product always is), and at least one when the product has images; ignored when the product is off camera. Left out, its images are used in their order, as many as fit beside the reference images.",
+          "enum": null,
+          "in": "form",
+          "items": null,
+          "name": "product_image_ids",
+          "required": false,
+          "type": "string"
+        },
+        {
+          "default": null,
+          "description": "The @-mentions in content_anchor, as a JSON array in one string of {token, target, id}: token is \"@\" plus a short name and appears in content_anchor exactly as written (each token once in the list); target is reference, product_image or persona; id is one of the reference_ids, one of the product images in use, or one of the character ids. The words around a mention say how that picture or person is used. Left out, nothing is mentioned.",
+          "enum": null,
+          "in": "form",
+          "items": null,
+          "name": "mentions",
+          "required": false,
+          "type": "string"
         }
       ],
       "route": "POST /api/riffs",
@@ -721,7 +930,7 @@
     },
     {
       "consumed_by": null,
-      "description": "Make an original video from a written creative direction (content_anchor, required: it is the whole script), with no source video or template. It spends credits per second of video rendered, one video per character: get the price from quote_create with the same arguments and the user's go-ahead first. duration_mode fixed with duration_seconds sets the length and so the cost; smart lets the length follow the content, up to 45 seconds and to what the balance covers. Always send duration_mode, and duration_seconds with fixed: a call without duration_mode runs as smart, whatever length the user approved. Each call is a new order: calling it again spends again. If no answer arrives, check get_batch or list_tasks before sending it again. The answer's task_ids are the videos, one per character (total says how many); follow batch_id with get_batch. A 402 means nothing was submitted.",
+      "description": "Make an original video from a written creative direction (content_anchor, required: it is the whole script), with no source video or template. It spends credits per second of video rendered, one video per character: get the price from quote_create with the same arguments and the user's go-ahead first. duration_mode fixed with duration_seconds sets the length and so the cost; smart lets the length follow the content, up to 45 seconds and to what the balance covers. Always send duration_mode, and duration_seconds with fixed: a call without duration_mode runs as smart, whatever length the user approved. delivery: sections only when the user asks; continue_video makes the rest, never on an account held to the first section. Each call is a new order: calling it again spends again. If no answer arrives, check get_batch or list_tasks before sending it again. task_ids are the videos, one per character; follow batch_id with get_batch. A 402 means nothing was submitted.",
       "effect": "spend",
       "name": "create_video",
       "params": [
@@ -793,7 +1002,7 @@
         },
         {
           "default": "en",
-          "description": "Language of the video's spoken lines, captions and suggested post text, as one of these codes: en, es, pt, id, de, fr, it, ja, zh-CN (default en).",
+          "description": "Language of the video's spoken lines, captions and suggested post text, as one of these codes: en, es, pt, id, de, fr, it, ja, ko, zh-CN (default en).",
           "enum": null,
           "in": "json",
           "items": null,
@@ -830,10 +1039,100 @@
           "name": "video_ratio",
           "required": false,
           "type": "string"
+        },
+        {
+          "default": null,
+          "description": "How the video is made: whole (the default when left out) makes it in one go; sections makes one section at a time, the first now, and the rest can be made later on the same script. An account held to the first section (staged_delivery.forced is sections in the account options) always gets sections, sent or not, and only the first section can be made, never the rest. A video shorter than 8 seconds is one section, so it is always made whole.",
+          "enum": null,
+          "in": "json",
+          "items": null,
+          "name": "delivery",
+          "required": false,
+          "type": "string"
+        },
+        {
+          "default": null,
+          "description": "Reference images the video should show (an outfit, a place, a prop): ids from the account's reference list, or the media id of one of its product images, in the order to use them, as an array. With the product images in use they must fit what one render of the engine takes (reference_per_call in the account options, less one, and less one more with a character): over it the call is refused and says how many to remove. Left out, the video uses no reference image.",
+          "enum": null,
+          "in": "json",
+          "items": "string",
+          "name": "reference_ids",
+          "required": false,
+          "type": "array"
+        },
+        {
+          "default": null,
+          "description": "Which of the selected product's images the video may use: their ids, as an array. Only with a product on camera (a swap's product always is), and at least one when the product has images; ignored when the product is off camera. Left out, its images are used in their order, as many as fit beside the reference images.",
+          "enum": null,
+          "in": "json",
+          "items": "string",
+          "name": "product_image_ids",
+          "required": false,
+          "type": "array"
+        },
+        {
+          "default": null,
+          "description": "The @-mentions in content_anchor, as an array of {token, target, id}: token is \"@\" plus a short name and appears in content_anchor exactly as written (each token once in the list); target is reference, product_image or persona; id is one of the reference_ids, one of the product images in use, or one of the character ids. The words around a mention say how that picture or person is used. Left out, nothing is mentioned.",
+          "enum": null,
+          "in": "json",
+          "items": "object",
+          "name": "mentions",
+          "required": false,
+          "type": "array"
         }
       ],
       "route": "POST /api/creation/batch",
       "title": "Create a video from an idea"
+    },
+    {
+      "consumed_by": null,
+      "description": "Make more of a video made in sections (staged.pending in list_videos): next is the next section, rest all that is left, redo the last delivered one. An account held to the first section (staged_delivery in get_options) can only redo it. Each makes a new version of the same video (same asset_id), shown on its public share link too, if made; give it with get_video_link once done. It spends: say the price from staged.prices_shown, as credits, not money, get the go-ahead, then send its staged.prices figure as credits, with staged.delivered_through as delivered_through: without both, nothing starts. Finishing it also makes its ordered extra ratios, each at its own price. Each call is a new order: calling it again spends again. If no answer arrives, check get_batch or list_tasks before sending it again. 409 price_changed or confirm_needed: nothing started; say the price its message gives, get the go-ahead, then send its credits. 409 film_busy: in progress. 410: past staged.finish_by. 402 or 403: nothing started.",
+      "effect": "spend",
+      "name": "continue_video",
+      "params": [
+        {
+          "default": null,
+          "description": "Asset id of the finished video (an asset whose asset_role is final_reel).",
+          "enum": null,
+          "in": "path",
+          "items": null,
+          "name": "asset_id",
+          "required": true,
+          "type": "string"
+        },
+        {
+          "default": null,
+          "description": "next = make the next section; rest = make everything that is left; redo = make the last delivered section again on the same script.",
+          "enum": null,
+          "in": "json",
+          "items": null,
+          "name": "action",
+          "required": true,
+          "type": "string"
+        },
+        {
+          "default": null,
+          "description": "The price the user confirmed, in internal credits: the action's entry in the video's staged.prices (staged.prices_shown is the figure to say). When it is not the price now, nothing starts: 409 price_changed with the price now. Left out, nothing starts either: 409 confirm_needed with the price now.",
+          "enum": null,
+          "in": "json",
+          "items": null,
+          "name": "credits",
+          "required": true,
+          "type": "integer"
+        },
+        {
+          "default": null,
+          "description": "The video's staged.delivered_through when the user confirmed. When the video has moved on since, nothing starts: 409 price_changed. Left out, nothing starts either: 409 confirm_needed.",
+          "enum": null,
+          "in": "json",
+          "items": null,
+          "name": "delivered_through",
+          "required": true,
+          "type": "integer"
+        }
+      ],
+      "route": "POST /api/assets/{asset_id}/continue",
+      "title": "Continue a video made in sections"
     },
     {
       "consumed_by": null,
@@ -867,7 +1166,7 @@
     },
     {
       "consumed_by": null,
-      "description": "Stop a queued or running task. Seconds of video already rendered stay charged, and a task in its final steps cannot be stopped (409) and will deliver. Use it only when the user asks to stop.",
+      "description": "Stop a queued or running task. Seconds of video already rendered stay charged, and a task in its final steps cannot be stopped (409) and will deliver. A stop is final: retry_task does not take a stopped task (submit the video again instead), and stopping a remake's analysis also stops the video it was going to make. Use it only when the user asks to stop.",
       "effect": "write",
       "name": "cancel_task",
       "params": [
@@ -887,7 +1186,7 @@
     },
     {
       "consumed_by": null,
-      "description": "Run a failed or interrupted task again, within 24 hours of its first submission. It reuses the parts that finished and charges only what it renders again, which can reach the full video's price (quote_remake or quote_create with the same arguments gives that figure), so say that and get the user's go-ahead first. Each call is a new order: it runs the task once more and spends for what it renders again. If no answer arrives, check get_batch or list_tasks before sending it again. A refusal restarts nothing: 410 too old (offer a new submit with the same options), 409 still shutting down (wait a minute, try once more), 400 not failed (read its status).",
+      "description": "Run a failed or interrupted task again, within 24 hours of its first submission. It reuses the parts that finished and charges only what it renders again, up to the full video's price (quote_remake or quote_create for the same arguments; on MiniMax H3 a Swap can cost a little more), so say that and get the user's go-ahead first. Each call is a new order: it runs the task once more and spends for what it renders again. If no answer arrives, check get_batch or list_tasks before sending it again. A completed analysis with result.auto_generate_error insufficient_credits submits its video, with its original options. A refusal restarts nothing: 410 too old (offer a new submit with the same options), 409 still shutting down (wait a minute, try once more) unless its code is not_submitted (say its message, fix that, submit again), 400 not failed (read its status). Retrying a TikTok analysis downloads it again; retrying a caption render or section replaces the video a public share link, if one was made, shows.",
       "effect": "spend",
       "name": "retry_task",
       "params": [
@@ -907,7 +1206,7 @@
     },
     {
       "consumed_by": null,
-      "description": "Analyze a TikTok video link into a template in the user's own library, without making a video. tiktok_url is required: the link is the only source this tool takes. It costs no credits but is not open to every account: one that cannot use it gets a 403 and can pass the same link to remake_video instead. Returns a task_id to watch with list_tasks; when it completes the template appears in list_templates.",
+      "description": "Analyze a TikTok video link into a template in the user's own library, without making a video: Riffkit downloads the video from that link, and each call makes a new template. tiktok_url is required: the link is the only source this tool takes. It costs no credits but is not open to every account: one that cannot use it gets a 403 and can pass the same link to remake_video instead. Returns a task_id to watch with list_tasks; when it completes the template appears in list_templates.",
       "effect": "write",
       "name": "analyze_template",
       "params": [
@@ -967,7 +1266,7 @@
     },
     {
       "consumed_by": null,
-      "description": "Create a product from a name and a description (the description is the only source of product facts a video draws on), once the user has confirmed both and just before the video is submitted. Returns the product with its id; add its images with add_product_image. The number of products an account may own is capped (creation_limits in get_options); past the cap the call is refused, so reuse an existing product.",
+      "description": "Create a product from a name and a description (the description is the only source of product facts a video draws on), once the user has confirmed both. Returns the product with its id. Its pictures are files from the user's own device: create_image_upload_link with this id as product_id makes the page they add one on. The number of products an account may own is capped (creation_limits in get_options); past the cap the call is refused, so reuse an existing product.",
       "effect": "write",
       "name": "create_product",
       "params": [
@@ -1007,97 +1306,7 @@
     },
     {
       "consumed_by": null,
-      "description": "Add an image to a product from a public https image link, with a name. image_url and name are both required. Writing that name in a video's content_anchor puts the image on screen. A product holds at most 8 images; add several one after another, never in parallel.",
-      "effect": "write",
-      "name": "add_product_image",
-      "params": [
-        {
-          "default": null,
-          "description": "Id of the product the image is added to.",
-          "enum": null,
-          "in": "path",
-          "items": null,
-          "name": "product_id",
-          "required": true,
-          "type": "string"
-        },
-        {
-          "default": null,
-          "description": "The image as a file (jpg, jpeg, png or webp, up to 50 MB); send it or image_url, not both.",
-          "enum": null,
-          "in": "form",
-          "items": null,
-          "name": "file",
-          "required": false,
-          "type": "file"
-        },
-        {
-          "default": "",
-          "description": "Public https link to the image; a plain http link, or a host that is not public, is refused.",
-          "enum": null,
-          "in": "form",
-          "items": null,
-          "name": "image_url",
-          "required": false,
-          "type": "string"
-        },
-        {
-          "default": "",
-          "description": "Custom id for the image; left empty, one is derived from the image's source (for a link, from the link).",
-          "enum": null,
-          "in": "form",
-          "items": null,
-          "name": "image_id",
-          "required": false,
-          "type": "string"
-        },
-        {
-          "default": "",
-          "description": "Name of the image (required), unique within the product; writing this name in a video's content_anchor puts the image on screen.",
-          "enum": null,
-          "in": "form",
-          "items": null,
-          "name": "name",
-          "required": false,
-          "type": "string"
-        },
-        {
-          "default": "",
-          "description": "What the image shows (optional).",
-          "enum": null,
-          "in": "form",
-          "items": null,
-          "name": "description",
-          "required": false,
-          "type": "string"
-        },
-        {
-          "default": "",
-          "description": "When this image should be used in a video (optional).",
-          "enum": null,
-          "in": "form",
-          "items": null,
-          "name": "usage_context",
-          "required": false,
-          "type": "string"
-        },
-        {
-          "default": "",
-          "description": "locked (the default: the engine never edits the image) or mutable (the engine may edit it to fit the scene).",
-          "enum": null,
-          "in": "form",
-          "items": null,
-          "name": "content_policy",
-          "required": false,
-          "type": "string"
-        }
-      ],
-      "route": "POST /api/products/{product_id}/images",
-      "title": "Add a product image"
-    },
-    {
-      "consumed_by": null,
-      "description": "Replace a finished video's caption list with the complete list you send: an entry left out is deleted from the video, a new object is added. Start from get_subtitles, change only what you mean to change, and keep every other entry (graphic layers too) and every key under params. A line whose align_status is dropped_conflict is not in the video now and any render adds it: retime or delete it first. Never add text that is already part of the picture: it would show twice. Saving costs no credits and does not change the video until burn_subtitles.",
+      "description": "Replace a finished video's caption list with the complete list you send: an entry left out is deleted from the video, a new object is added. Start from get_subtitles, change only what you mean to change, and keep every other entry (graphic layers too) and every key under params. A line whose align_status is dropped_conflict is not in the video now and any render adds it: retime or delete it first. Never add text that is already part of the picture: it would show twice. The list saved before is replaced: reset_subtitles goes back to the lines recorded when the video was made, not to an earlier save. Saving costs no credits and does not change the video until burn_subtitles. 409 film_pending: a video made in sections takes caption changes only once all of it is made.",
       "effect": "write",
       "name": "save_subtitles",
       "params": [
@@ -1127,7 +1336,7 @@
     },
     {
       "consumed_by": null,
-      "description": "Discard a finished video's saved caption edits and go back to the lines recorded when it was made. It costs no credits and does not change the video itself.",
+      "description": "Discard a finished video's saved caption edits and go back to the lines recorded when it was made. The discarded edits cannot be brought back. It costs no credits and does not change the video itself. 409 film_pending: a video made in sections takes caption changes only once all of it is made.",
       "effect": "write",
       "name": "reset_subtitles",
       "params": [
@@ -1147,7 +1356,7 @@
     },
     {
       "consumed_by": null,
-      "description": "Render a new version of a finished video with its current caption list burned in. The new version takes the video's place: the library, get_video_link and a public share link of the video then show it (earlier versions are kept, not deleted). Call it once, after all edits: there is no preview, so give the user the new version's link when the task is done. It costs no credits and returns a task_id and batch_id to follow with get_batch. A 409 means a burn for this video is already running; at most 6 a minute.",
+      "description": "Render a new version of a finished video with its current caption list burned in. The new version takes the video's place: the library, get_video_link and a public share link of the video then show it (earlier versions are kept, but no tool switches the video back to one). Call it once, after all edits: there is no preview, so give the user the new version's link when the task is done. It costs no credits and returns a task_id and batch_id to follow with get_batch. A 409 means a burn for this video is already running, or (film_pending) it is made in sections and not all of it is made yet; at most 6 a minute.",
       "effect": "write",
       "name": "burn_subtitles",
       "params": [
@@ -1167,7 +1376,7 @@
     },
     {
       "consumed_by": null,
-      "description": "Record the caption layer of a finished video that has none stored (get_subtitles answered 404), from the video's script; run it even when you only mean to add lines, or the next render drops the lines the video already shows. It costs no credits and returns a queued task_id to watch with list_tasks, or status exists when a layer is already there. At most 3 every 10 minutes.",
+      "description": "Record the caption layer of a finished video that has none stored (get_subtitles answered 404), from the video's script; run it even when you only mean to add lines, or the next render drops the lines the video already shows. It costs no credits and returns a queued task_id to watch with list_tasks, or status exists when a layer is already there. At most 3 every 10 minutes. 409 film_pending: a video made in sections takes caption changes only once all of it is made.",
       "effect": "write",
       "name": "reconcile_subtitles",
       "params": [
@@ -1183,7 +1392,7 @@
         }
       ],
       "route": "POST /api/assets/{asset_id}/subtitles/reconcile",
-      "title": "Rebuild caption lines"
+      "title": "Record caption lines"
     },
     {
       "consumed_by": null,
@@ -1382,12 +1591,12 @@
     },
     {
       "consumed_by": null,
-      "description": "End the plan at the end of the paid period.",
+      "description": "End the plan at the end of the paid period, or at once if the current period was never paid.",
       "effect": "write",
       "name": "cancel_plan",
       "params": [],
       "route": "POST /api/billing/cancel",
-      "title": "End the plan at the end of the paid period."
+      "title": "End the plan at the end of the paid period, or at once if the current period was never paid."
     },
     {
       "consumed_by": null,
@@ -1522,6 +1731,16 @@
           "name": "resolution",
           "required": false,
           "type": "string"
+        },
+        {
+          "default": null,
+          "description": "How the video is made: whole (the default when left out) makes it in one go; sections makes one section at a time, the first now, and the rest can be made later on the same script. An account held to the first section (staged_delivery.forced is sections in the account options) always gets sections, sent or not, and only the first section can be made, never the rest. A video shorter than 8 seconds is one section, so it is always made whole.",
+          "enum": null,
+          "in": "query",
+          "items": null,
+          "name": "delivery",
+          "required": false,
+          "type": "string"
         }
       ],
       "route": "GET /api/riffs/swap-quote",
@@ -1575,7 +1794,7 @@
         },
         {
           "default": null,
-          "description": "Language of the video's spoken lines, captions and suggested post text, as one of these codes: en, es, pt, id, de, fr, it, ja, zh-CN. Required.",
+          "description": "Language of the video's spoken lines, captions and suggested post text, as one of these codes: en, es, pt, id, de, fr, it, ja, ko, zh-CN. Required.",
           "enum": null,
           "in": "json",
           "items": null,
@@ -1585,7 +1804,7 @@
         },
         {
           "default": null,
-          "description": "Music of the videos, by the template's `bgm_status`: source keeps the template's original music, source_ref lets it guide newly generated music, sd2 generates new music, custom uses the library track bgm_track_id. Left out, the original music is kept when the template has music that is not switched off, and new music is generated otherwise.",
+          "description": "Music of the videos, by the template's `bgm_status`: source lays the template's original music under the video; source_ref sends it to the video model as reference audio and the model re-creates it, so its melody and lyrics may carry over; sd2 sends no music and asks for none, so whether a video has music is up to the model; custom uses the library track bgm_track_id. Left out, source when the template has music that is not switched off, sd2 otherwise.",
           "enum": [
             "source",
             "source_ref",
@@ -1648,6 +1867,46 @@
           "in": "json",
           "items": "string",
           "name": "video_ratios",
+          "required": false,
+          "type": "array"
+        },
+        {
+          "default": null,
+          "description": "How the video is made: whole (the default when left out) makes it in one go; sections makes one section at a time, the first now, and the rest can be made later on the same script. An account held to the first section (staged_delivery.forced is sections in the account options) always gets sections, sent or not, and only the first section can be made, never the rest. A video shorter than 8 seconds is one section, so it is always made whole.",
+          "enum": null,
+          "in": "json",
+          "items": null,
+          "name": "delivery",
+          "required": false,
+          "type": "string"
+        },
+        {
+          "default": null,
+          "description": "Reference images the video should show (an outfit, a place, a prop): ids from the account's reference list, or the media id of one of its product images, in the order to use them, as an array. With the product images in use they must fit what one render of the engine takes (reference_per_call in the account options, less one, and less one more with a character): over it the call is refused and says how many to remove. Left out, the video uses no reference image.",
+          "enum": null,
+          "in": "json",
+          "items": "string",
+          "name": "reference_ids",
+          "required": false,
+          "type": "array"
+        },
+        {
+          "default": null,
+          "description": "Which of the selected product's images the video may use: their ids, as an array. Only with a product on camera (a swap's product always is), and at least one when the product has images; ignored when the product is off camera. Left out, its images are used in their order, as many as fit beside the reference images.",
+          "enum": null,
+          "in": "json",
+          "items": "string",
+          "name": "product_image_ids",
+          "required": false,
+          "type": "array"
+        },
+        {
+          "default": null,
+          "description": "The @-mentions in content_anchor, as an array of {token, target, id}: token is \"@\" plus a short name and appears in content_anchor exactly as written (each token once in the list); target is reference, product_image or persona; id is one of the reference_ids, one of the product images in use, or one of the character ids. The words around a mention say how that picture or person is used. Left out, nothing is mentioned.",
+          "enum": null,
+          "in": "json",
+          "items": "object",
+          "name": "mentions",
           "required": false,
           "type": "array"
         }
@@ -1737,23 +1996,33 @@
     },
     {
       "consumed_by": null,
-      "description": "Upload a reference video or image.",
+      "description": "Add an image file to a product.",
       "effect": "write",
-      "name": "upload_reference",
+      "name": "add_product_image",
       "params": [
         {
           "default": null,
-          "description": "The file: a video (mp4, mov, avi, mkv or webm, up to 100 MB) or an image (jpg, jpeg or png, up to 50 MB).",
+          "description": "Id of the product the image is added to.",
+          "enum": null,
+          "in": "path",
+          "items": null,
+          "name": "product_id",
+          "required": true,
+          "type": "string"
+        },
+        {
+          "default": null,
+          "description": "The image, sent as a file (jpg, jpeg, png or webp, up to 50 MB). Required: a link to an image is not accepted.",
           "enum": null,
           "in": "form",
           "items": null,
           "name": "file",
-          "required": true,
+          "required": false,
           "type": "file"
         },
         {
-          "default": "Uploaded Asset",
-          "description": "Name of the asset (default Uploaded Asset).",
+          "default": "",
+          "description": "Name of the image, unique within the product (optional). Left empty, Riffkit names the image from what it shows shortly after the upload, when it can; the image has no name until then, so send one when it matters.",
           "enum": null,
           "in": "form",
           "items": null,
@@ -1762,48 +2031,78 @@
           "type": "string"
         },
         {
-          "default": "reference",
-          "description": "reference (the default) for a reference video or image, or product_material for a product's material, which needs product_id.",
+          "default": "",
+          "description": "What the image shows (optional). Left empty, Riffkit writes it from the image shortly after the upload, when it can.",
           "enum": null,
           "in": "form",
           "items": null,
-          "name": "asset_role",
+          "name": "description",
           "required": false,
           "type": "string"
         },
         {
-          "default": null,
-          "description": "Id of a character to link the asset to (its `id` in the character list); optional.",
+          "default": "",
+          "description": "locked (the default: the engine never edits the image) or mutable (the engine may edit it to fit the scene).",
           "enum": null,
           "in": "form",
           "items": null,
-          "name": "character_id",
-          "required": false,
-          "type": "string"
-        },
-        {
-          "default": null,
-          "description": "Id of a product to link the asset to: required with asset_role product_material, optional otherwise.",
-          "enum": null,
-          "in": "form",
-          "items": null,
-          "name": "product_id",
-          "required": false,
-          "type": "string"
-        },
-        {
-          "default": null,
-          "description": "Free-text notes kept with the asset; optional.",
-          "enum": null,
-          "in": "form",
-          "items": null,
-          "name": "notes",
+          "name": "content_policy",
           "required": false,
           "type": "string"
         }
       ],
-      "route": "POST /api/assets/upload",
-      "title": "Upload a reference video or image."
+      "route": "POST /api/products/{product_id}/images",
+      "title": "Add an image file to a product."
+    },
+    {
+      "consumed_by": null,
+      "description": "Add an image file to the reference library.",
+      "effect": "write",
+      "name": "add_reference",
+      "params": [
+        {
+          "default": null,
+          "description": "The image (jpg, jpeg, png or webp, up to 50 MB).",
+          "enum": null,
+          "in": "form",
+          "items": null,
+          "name": "file",
+          "required": true,
+          "type": "file"
+        },
+        {
+          "default": "",
+          "description": "worn, place, object or other (optional).",
+          "enum": null,
+          "in": "form",
+          "items": null,
+          "name": "reference_type",
+          "required": false,
+          "type": "string"
+        },
+        {
+          "default": "",
+          "description": "For worn only: full_look, top, bottom, outer, shoes, bag or accessory.",
+          "enum": null,
+          "in": "form",
+          "items": null,
+          "name": "wear_part",
+          "required": false,
+          "type": "string"
+        },
+        {
+          "default": "",
+          "description": "Name of the image (optional, up to 40 characters).",
+          "enum": null,
+          "in": "form",
+          "items": null,
+          "name": "name",
+          "required": false,
+          "type": "string"
+        }
+      ],
+      "route": "POST /api/references",
+      "title": "Add an image file to the reference library."
     },
     {
       "consumed_by": null,
@@ -1913,5 +2212,13 @@
       ]
     }
   },
-  "schema": 1
+  "schema": 1,
+  "xcmo_signin": {
+    "authorize": "/api/oauth/authorize",
+    "done": "/api/auth/xcmo/done",
+    "register": "/api/oauth/register",
+    "revoke": "/api/oauth/revoke",
+    "start": "/api/auth/xcmo/start",
+    "token": "/api/oauth/token"
+  }
 }

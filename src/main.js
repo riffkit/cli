@@ -1,7 +1,8 @@
 import { createInterface } from 'node:readline'
 import { commandArguments } from './args.js'
 import { CliError, EXIT, usage } from './errors.js'
-import { readToken } from './files.js'
+import { isKey, readToken, usesTokenVariable } from './files.js'
+import { currentKey, ended, signedInLinks } from './key.js'
 import { capability, findCommand, loadManifest, normalise } from './manifest.js'
 import download from './own/download.js'
 import help from './own/help.js'
@@ -60,7 +61,7 @@ async function run(argv, io) {
   const { args, yes, help: wantsHelp } = commandArguments(command, rest)
   if (wantsHelp) return own.help.run(ctx, [command.name])
   if (command.effect === 'spend' && !yes) await confirmSpend(io, command, argv)
-  return report(io, command, await ctx.call(command, args, ctx.token()))
+  return report(io, command, await ctx.call(command, args, await ctx.token()))
 }
 
 function context(site, io) {
@@ -72,16 +73,40 @@ function context(site, io) {
     own,
     say: (line) => io.stderr.write(`${line}\n`),
     manifest: () => (manifest ??= loadManifest(site)),
-    token: () => readToken(site, io.env),
+    /** What this run is signed in with: RIFFKIT_TOKEN, else the key from xcmo, else the saved session, else null. */
+    async token() {
+      const key = usesTokenVariable(site, io.env) ? null : await currentKey(ctx)
+      return key ?? readToken(site, io.env)
+    },
     capability: async (name) => capability(await ctx.manifest(), name, site),
     /** One capability call; a lost answer becomes the exit code for its effect. */
     async call(command, args, token) {
-      try {
-        return await call(site, command, args, token)
-      } catch (err) {
-        if (err instanceof NoAnswer) throw noAnswerError(command, err.message)
-        throw err
+      const ask = async (as) => {
+        try {
+          return await call(site, command, args, as)
+        } catch (err) {
+          if (err instanceof NoAnswer) throw noAnswerError(command, err.message)
+          throw err
+        }
       }
+      let answer = await ask(token)
+      if (!isKey(token) || usesTokenVariable(site, io.env)) return answer
+      // A refused key was not used for anything: once more with a new one.
+      if (answer.status === 401) {
+        let renewed
+        try {
+          renewed = await currentKey(ctx, { not: token })
+        } catch (err) {
+          if (err.code !== EXIT.SIGNED_OUT) throw err
+        }
+        if (renewed) answer = await ask(renewed)
+      }
+      if (answer.status === 401) return { ...answer, signedOut: ended() }
+      // From here on Riffkit has done what was asked: nothing may stand between
+      // its answer and the user. A server put back to an earlier version names
+      // no page that opens signed in, and its links stay as they are.
+      const addresses = (await ctx.manifest()).xcmo_signin
+      return addresses ? { ...answer, body: signedInLinks(site, addresses, answer.body) } : answer
     },
   }
   return ctx

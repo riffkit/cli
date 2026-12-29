@@ -1,36 +1,40 @@
-import { spawn } from 'node:child_process'
 import fs from 'node:fs'
-import path from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { parseArgs, single } from '../args.js'
 import { CliError, EXIT, usage } from '../errors.js'
-import { readToken, storeToken, usesTokenVariable, writePrivate } from '../files.js'
-import { NoAnswer, buildRequest, printJson, reasonOf, report, send } from '../request.js'
+import { canWriteBeside, isKey, readToken, storeToken, usesTokenVariable, writePrivate } from '../files.js'
+import { addressesOf, currentKey, forgetKey, readKey, revokeKey } from '../key.js'
+import { NoAnswer, REQUEST_MS, buildRequest, printJson, reasonOf, report, send } from '../request.js'
+import { hasBrowser, openBrowser } from './browser.js'
+import { browserSignIn, forgetWaiting, listen, xcmoIsOpen } from './login-xcmo.js'
 
 // How long an agent's run (--agent, or nobody at the terminal) waits for the
 // approval before it exits with EXIT.LOGIN_PENDING: under the ~120 seconds an
 // agent's command may run. Counted from the start of the run. The sign-in stays
 // in the pending file, and the next riffkit login waits for the same link.
 export const AGENT_WAIT_SECONDS = 90
-// The longest one sign-in request may take (a stalled connection would hold it
-// for minutes), and the time the request an agent's run sends at the end of its
-// wait still gets.
-const REQUEST_MS = 15_000
+// The time the request an agent's run sends at the end of its wait still gets.
 const LAST_REQUEST_MS = 2_000
 // The approval is asked about once a second at most, whatever interval the
 // server or the pending file names.
 const MIN_POLL_SECONDS = 1
 
 export default {
-  usage: 'login [--agent]',
+  usage: 'login [--agent] [--xcmo]',
   summary: `Sign in: approve this terminal once, in the browser (--agent: as an AI agent, wait ${AGENT_WAIT_SECONDS} seconds at most, then exit ${EXIT.LOGIN_PENDING})`,
   details: [
     `Signed in: exit 0, the account as JSON on stdout. Already signed in: says so, exit 0.`,
     `--agent (or no terminal): prints the link and its code on stderr, waits ${AGENT_WAIT_SECONDS} seconds at most, then exits ${EXIT.LOGIN_PENDING}; run it again after the user approves and it keeps waiting on the same link until that link runs out.`,
+    `--xcmo: sign in with the user's xcmo account in the browser of this computer, usually without a click. The sign-in it saves makes videos with the account's credits and cannot pay or change settings. With no browser here, it signs in like riffkit login.`,
   ],
   async run(ctx, argv) {
-    const { positionals, flags } = parseArgs(argv, { agent: 'boolean' })
+    const { positionals, flags } = parseArgs(argv, { agent: 'boolean', xcmo: 'boolean', listen: 'boolean' })
     if (positionals.length) throw usage(`Unexpected argument: ${positionals[0]}`)
+    const xcmo = single(flags, 'xcmo') === 'true'
+    if (single(flags, 'listen') === 'true') {
+      if (!xcmo) throw usage('Unknown option --listen.')
+      return listen(ctx)   // not a person's: login-xcmo.js starts it
+    }
     const forced = single(flags, 'agent') === 'true'
     // A person at this terminal is waited for. An agent's run is --agent (its
     // shell may give the command a terminal) or one with no terminal on stderr.
@@ -39,31 +43,63 @@ export default {
       agent,
       // io.loginWaitMs: tests only.
       stopAt: agent ? Date.now() + (ctx.io.loginWaitMs ?? AGENT_WAIT_SECONDS * 1000) : Infinity,
-      again: `riffkit login${forced ? ' --agent' : ''}`,
+      again: `riffkit login${xcmo ? ' --xcmo' : ''}${forced ? ' --agent' : ''}`,
     }
     const account = await ctx.capability('get_account')
     let current = null
     try {
-      current = ctx.token()
-    } catch {
-      // An unusable saved session: sign in again over it.
+      // The key of an earlier --xcmo comes first for the next one, even where RIFFKIT_TOKEN is used for commands.
+      current = (xcmo ? await currentKey(ctx) : null) ?? await ctx.token()
+    } catch (err) {
+      if (!(err instanceof CliError)) throw err
+      // An unusable saved sign-in, or a key that cannot be renewed: sign in again over it.
     }
-    if (current) {
+    // Without a browser here, or when Riffkit does not take xcmo now, --xcmo is the sign-in with a link.
+    const inBrowser = xcmo && hasBrowser(ctx.env) && await xcmoIsOpen(ctx, await addressesOf(ctx), run)
+    // A saved session does not stand in for the sign-in with xcmo: it can be another account's.
+    if (current && (isKey(current) || !inBrowser)) {
       const answer = await ask(ctx, run, account, {}, current)
       if (answer.status === 200) {
         forgetPending(ctx.site)   // signed in already: no sign-in is waiting
+        if (isKey(current)) noteVariable(ctx)
         return signedIn(ctx, answer.body)
       }
-      if (answer.status !== 401) return report(ctx.io, account, answer)
+      // A key this server takes for nothing (one put back to an earlier version) is signed in over too.
+      if (answer.status !== 401 && !(isKey(current) && answer.status < 500)) return report(ctx.io, account, answer)
     }
+    if (!canWriteBeside(ctx.site.sessionFile)) {
+      // Either way the sign-in is kept there. An agent's sandbox often lets commands write in the project folder only.
+      throw new CliError(EXIT.REFUSED, `Signing in writes to ${ctx.site.dir}, which cannot be written to from here. Run ${run.again} where it can be.`)
+    }
+    if (inBrowser) return signInWithXcmo(ctx, run, account)
     const token = await deviceFlow(ctx, run, account)
     storeToken(ctx.site, token)
-    if (usesTokenVariable(ctx.site, ctx.env)) {
-      ctx.say('Note: RIFFKIT_TOKEN is set and is used instead of the saved session. Unset it to use this sign-in.')
-    }
+    forgetKey(ctx.site)   // one that has ended would be used before this session
+    forgetWaiting(ctx.site)   // and so would one that a page still open in the browser brings later
+    noteVariable(ctx)
     const answer = await ask(ctx, run, account, {}, token)
     return answer.status === 200 ? signedIn(ctx, answer.body) : report(ctx.io, account, answer)
   },
+}
+
+async function signInWithXcmo(ctx, run, account) {
+  const key = await browserSignIn(ctx, run)
+  const answer = await ask(ctx, run, account, {}, key)
+  if (answer.status === 200) {
+    noteVariable(ctx)
+    return signedIn(ctx, answer.body)
+  }
+  if (answer.status < 400 || answer.status >= 500) refused(answer, run)
+  // Riffkit gave a key that cannot do a command line's work: not kept.
+  await revokeKey(ctx, readKey(ctx.site)).catch(() => {})
+  forgetKey(ctx.site)
+  throw new CliError(EXIT.REFUSED, `The sign-in with xcmo did not work (HTTP ${answer.status}): ${reasonOf(answer)}. Run riffkit login.`)
+}
+
+function noteVariable(ctx) {
+  if (usesTokenVariable(ctx.site, ctx.env)) {
+    ctx.say('Note: RIFFKIT_TOKEN is set and is used instead of the saved session. Unset it to use this sign-in.')
+  }
 }
 
 function signedIn(ctx, account) {
@@ -306,32 +342,4 @@ function refused(answer, run) {
     throw new CliError(EXIT.REFUSED, `The sign-in was refused (HTTP ${answer.status}): ${reasonOf(answer)}`)
   }
   throw new CliError(EXIT.NO_ANSWER_READ, `Riffkit did not answer the sign-in (HTTP ${answer.status}). Run ${run.again} again.`)
-}
-
-/**
- * The program that opens `url` in the default browser, and its arguments. The
- * URL goes as one argument to a program, never through a shell (on Windows
- * rundll32 rather than `cmd /c start`, whose parser would read & and % in a
- * URL). rundll32 is named by its full path: Windows looks for a bare name in
- * the current directory first, where anyone could have left one.
- */
-export function browserCommand(url, platform = process.platform, env = process.env) {
-  if (platform === 'darwin') return ['open', [url]]
-  if (platform === 'win32') {
-    return [path.win32.join(env.SystemRoot || 'C:\\Windows', 'System32', 'rundll32.exe'), ['url.dll,FileProtocolHandler', url]]
-  }
-  return ['xdg-open', [url]]
-}
-
-/** Open the approval page in the default browser, best effort. */
-function openBrowser(url) {
-  if (!/^https?:\/\/[^\s"]+$/.test(url)) return
-  const [program, args] = browserCommand(url)
-  try {
-    const child = spawn(program, args, { stdio: 'ignore', detached: true })
-    child.on('error', () => {})
-    child.unref()
-  } catch {
-    // No browser here: the link above is enough.
-  }
 }
